@@ -47,9 +47,26 @@ def needs_refresh(version, current, python, packaged_python, mode):
     return version != current or python != packaged_python or mode != 'none'
 
 
+def recipe_version(srcinfo):
+    fields = dict(re.findall(r'^\s*(epoch|pkgver|pkgrel) = (\S+)$', srcinfo, re.M))
+    version = f"{fields['pkgver']}-{fields['pkgrel']}"
+    if 'epoch' in fields:
+        version = f"{fields['epoch']}:{version}"
+    return version
+
+
+def needs_publish(srcinfo, published_srcinfo):
+    return int(subprocess.check_output(
+        ['vercmp', recipe_version(srcinfo), recipe_version(published_srcinfo)]
+    )) > 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--self-test', action='store_true')
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument('--self-test', action='store_true')
+    checks.add_argument('--aur-needs-publish', action='store_true',
+                        help='Report whether the committed recipe is newer than AUR')
     parser.add_argument('--dependency-refresh', choices=('none', 'routine', 'urgent'), default='none',
                         help='Refresh dependencies even without a new release; urgent bypasses the seven-day cooldown')
     args = parser.parse_args()
@@ -73,7 +90,22 @@ def main():
         assert needs_refresh('0.18.0', '0.18.0', '3.15', '3.14', 'none')
         for mode in ('routine', 'urgent'):
             assert needs_refresh('0.18.0', '0.18.0', '3.14', '3.14', mode)
-        print('PASS release, artifact and dependency refresh policy validation')
+        srcinfo = 'pkgbase = omnigent-cli\n\tpkgver = 0.24.0\n\tpkgrel = 2\n'
+        assert needs_publish(srcinfo, srcinfo.replace('0.24.0', '0.23.0'))
+        assert needs_publish(srcinfo, srcinfo.replace('pkgrel = 2', 'pkgrel = 1'))
+        assert not needs_publish(srcinfo, srcinfo)
+        assert not needs_publish(srcinfo, srcinfo.replace('pkgrel = 2', 'pkgrel = 3'))
+        assert not needs_publish(srcinfo, srcinfo + '\tepoch = 1\n')
+        print('PASS release, artifact, dependency refresh and AUR version checks')
+        return
+
+    if args.aur_needs_publish:
+        srcinfo = subprocess.check_output(['git', 'show', 'HEAD:.SRCINFO'], text=True)
+        with tempfile.TemporaryDirectory(prefix='omnigent-aur-') as directory:
+            subprocess.run(['git', 'clone', '--quiet', '--depth=1', '--no-checkout',
+                            'https://aur.archlinux.org/omnigent-cli.git', directory], check=True)
+            published = subprocess.check_output(['git', '-C', directory, 'show', 'HEAD:.SRCINFO'], text=True)
+        print('true' if needs_publish(srcinfo, published) else 'false')
         return
 
     if sys.platform != 'linux' or __import__('platform').machine() != 'x86_64':

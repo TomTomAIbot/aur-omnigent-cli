@@ -64,12 +64,18 @@ jobs:
 
             Build and package tests start automatically. A successful build merges this PR automatically; the merged recipe is then rebuilt and published to AUR. A failed check prevents automatic merging and publication.
       # Explicit dispatch starts tests for bot commits without a PAT or approval click.
-      - name: Start automatic build and tests
+      - name: Test the update PR or retry pending AUR publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           PR_SHA=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --head automation/update-release --json headRefOid --jq '.[0].headRefOid // empty')
-          [ -n "$PR_SHA" ] || exit 0
+          if [ -z "$PR_SHA" ]; then
+            needs_publish=$(runuser -u builder -- python .github/scripts/update-release.py --aur-needs-publish)
+            if [ "$needs_publish" = true ]; then
+              gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main
+            fi
+            exit 0
+          fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$PR_SHA" -f state=pending -f context='Package build and tests' -f description='Automatic package checks starting'
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref automation/update-release

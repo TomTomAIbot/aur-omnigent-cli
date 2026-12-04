@@ -48,6 +48,8 @@ It then rebuilds the committed recipe on `main` and publishes to AUR from a
 separate job. The AUR key is never supplied to the build job. A failed build
 blocks automatic merging or publication; GitHub Actions failure notifications
 identify updates needing maintenance. Installation on your machine stays manual.
+When no update PR is open, each release check also compares the committed recipe
+with AUR and retries publication if AUR is behind.
 
 Run **Propose stable release update** in Actions to check immediately. Its
 `dependency_refresh` input defaults to `none`; choose `routine` for an early
